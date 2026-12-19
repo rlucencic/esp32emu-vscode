@@ -1,8 +1,11 @@
 /*
  * Boards on the network: the machines announce their debugger over mDNS
- * as _esp32emu._tcp (TXT machine=...).
+ * as _esp32emu._tcp (TXT machine=...). The desktop builds on this computer
+ * (sdlxl --debug 6502, xl_host with XL_DEBUG=6502) don't: their port is
+ * asked instead.
  */
 import { Bonjour } from 'bonjour-service';
+import { Connection } from './connection';
 
 export interface Board {
     name: string;           /* "Atari 800XL debugger" */
@@ -34,4 +37,21 @@ export function findBoards(timeoutMs = 2500): Promise<Board[]> {
             resolve([...found.values()].sort((a, b) => a.machine.localeCompare(b.machine)));
         }, timeoutMs);
     });
+}
+
+/* The machine a desktop build runs on 127.0.0.1:port; undefined: none there
+ * (or none started yet: name "")
+ */
+export async function probeLocal(port: number, timeoutMs = 1000): Promise<{ machine: string } | undefined> {
+    const conn = new Connection();
+    conn.timeoutMs = timeoutMs;
+    try {
+        await conn.connect('127.0.0.1', port, timeoutMs);
+        const h = await conn.hello();
+        return { machine: h.machine ?? '' };
+    } catch {
+        return undefined;
+    } finally {
+        conn.close();
+    }
 }

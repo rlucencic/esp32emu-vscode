@@ -4,7 +4,7 @@
  * machine's screen and type on its keyboard.
  */
 import * as vscode from 'vscode';
-import { findBoards } from './discovery';
+import { findBoards, probeLocal } from './discovery';
 import { ScreenPanel } from './screen';
 import { Esp32emuSession } from './session';
 
@@ -14,11 +14,11 @@ class AdapterFactory implements vscode.DebugAdapterDescriptorFactory {
     }
 }
 
-/* Pick a board found over mDNS, the desktop build, or an address */
-async function pickHost(): Promise<{ host: string; port: number } | undefined> {
-    const boards = await vscode.window.withProgress(
-        { location: vscode.ProgressLocation.Notification, title: 'Looking for esp32emu boards…' },
-        () => findBoards());
+/* Pick a board found over mDNS, a desktop build on this computer, or an address */
+async function pickHost(port = 6502): Promise<{ host: string; port: number } | undefined> {
+    const [boards, local] = await vscode.window.withProgress(
+        { location: vscode.ProgressLocation.Notification, title: 'Looking for esp32emu machines…' },
+        () => Promise.all([findBoards(), probeLocal(port)]));
     type Item = vscode.QuickPickItem & { host?: string; port?: number; other?: boolean };
     const items: Item[] = boards.map((b) => ({
         label: b.machine,
@@ -27,11 +27,18 @@ async function pickHost(): Promise<{ host: string; port: number } | undefined> {
         host: b.host,
         port: b.port,
     }));
-    items.push({ label: 'Desktop build', description: '127.0.0.1:6502', host: '127.0.0.1', port: 6502 });
+    items.push({
+        label: local?.machine ? `${local.machine} (desktop build)` : 'Desktop build',
+        description: `127.0.0.1:${port}`,
+        detail: local ? (local.machine ? 'On this computer' : 'On this computer: its setup screen is open')
+            : `None answers yet: start an sdl build with --debug ${port}, or a host build with <M>_DEBUG=${port}`,
+        host: '127.0.0.1',
+        port,
+    });
     items.push({ label: 'Another address…', other: true });
     const pick = await vscode.window.showQuickPick(items, {
-        title: boards.length ? 'Debug which machine?' : 'No boards found on the network',
-        placeHolder: 'A board, or the desktop build',
+        title: boards.length || local ? 'Debug which machine?' : 'No machines found',
+        placeHolder: 'A board, or a desktop build on this computer',
     });
     if (!pick) {
         return undefined;
@@ -41,8 +48,8 @@ async function pickHost(): Promise<{ host: string; port: number } | undefined> {
         if (!text) {
             return undefined;
         }
-        const [host, port] = text.split(':');
-        return { host, port: port ? Number(port) : 6502 };
+        const [host, p] = text.split(':');
+        return { host, port: p ? Number(p) : 6502 };
     }
     return { host: pick.host as string, port: pick.port as number };
 }
@@ -57,7 +64,7 @@ class ConfigurationProvider implements vscode.DebugConfigurationProvider {
             config.name = 'Attach';
         }
         if (!config.host) {
-            const picked = await pickHost();
+            const picked = await pickHost(config.port ?? 6502);
             if (!picked) {
                 return undefined;
             }

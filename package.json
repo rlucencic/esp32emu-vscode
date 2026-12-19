@@ -1,7 +1,7 @@
 {
   "name": "esp32emu-debug",
   "displayName": "esp32emu Debugger",
-  "description": "Debug 6502, 65C816, Z80 and 68000 programs in the esp32emu emulators (Atari 800XL, Commodore 64/128, ZX Spectrum, Amstrad CPC, MSX, Apple IIGS, Atari STE, Macintosh) on an ESP32 board or in their desktop builds",
+  "description": "Debug 6502, 65C816, Z80, 6809, 6309, 68000, ARM2 and x86 programs in the esp32emu emulators (Atari 800XL, Commodore 64/128, ZX Spectrum, Amstrad CPC and PCW, MSX, Apple IIGS, Tandy CoCo, Acorn Electron, Oric, SAM Coupé, Atari STE, Macintosh, Amiga, Sinclair QL, Acorn Archimedes, IBM PC) on an ESP32 board or in their desktop builds (sdlemu's sdl* emulators)",
   "version": "0.1.0",
   "publisher": "rlucencic",
   "author": "Robert Lucencic",
@@ -34,7 +34,19 @@
     "amstrad cpc",
     "msx",
     "apple iigs",
-    "macintosh"
+    "macintosh",
+    "6809",
+    "arm",
+    "sdl",
+    "tandy coco",
+    "acorn archimedes",
+    "sinclair ql",
+    "amiga",
+    "ibm pc",
+    "6309",
+    "acorn electron",
+    "oric",
+    "sam coupe"
   ],
   "main": "./dist/extension.js",
   "activationEvents": [
@@ -146,12 +158,12 @@
             "properties": {
               "host": {
                 "type": "string",
-                "description": "The board (atari-xl.local, an IP address) or 127.0.0.1 for a desktop build (xl_host with XL_DEBUG=<port>). Empty: pick a board found on the network.",
+                "description": "The board (atari-xl.local, an IP address), or 127.0.0.1 for a desktop build on this computer: an sdl emulator started with --debug <port> (sdlxl --start --debug 6502), or a host build (xl_host with XL_DEBUG=<port>). Empty: pick a machine found on the network or on this computer.",
                 "default": ""
               },
               "port": {
                 "type": "number",
-                "description": "The debugger's TCP port (the board's CONFIG_EMUDBG_PORT).",
+                "description": "The debugger's TCP port: the board's CONFIG_EMUDBG_PORT, an sdl emulator's --debug.",
                 "default": 6502
               },
               "program": {
@@ -262,19 +274,24 @@
               },
               "disk": {
                 "type": "object",
-                "description": "A disk image to upload to the board's SD card and insert (boards only: the web page's API).",
+                "description": "A disk image to upload to the machine and insert, through its web page: a board's (port 80, onto its SD card) or an sdl emulator's (--web, port 8080, into its data folder). Host builds have none.",
                 "properties": {
                   "file": {
                     "type": "string"
                   },
                   "drive": {
                     "type": "number",
-                    "default": 0
+                    "default": 1,
+                    "description": "The drive, as the machine's web page and setup screen count them: 1 is the first (D1:, drive 8, A:, DF0:)."
                   }
                 },
                 "required": [
                   "file"
                 ]
+              },
+              "webPort": {
+                "type": "number",
+                "description": "The web page's port for \"disk\". Default: 8080 for 127.0.0.1 (an sdl emulator's --web), else 80 (a board)."
               },
               "stackScan": {
                 "type": "boolean",
@@ -292,12 +309,13 @@
             "properties": {
               "host": {
                 "type": "string",
-                "description": "The board (atari-xl.local, an IP address) or 127.0.0.1 for a desktop build. Empty: pick a board found on the network.",
+                "description": "The board (atari-xl.local, an IP address), or 127.0.0.1 for a desktop build (an sdl emulator's --debug, a host build's <M>_DEBUG). Empty: pick a machine found on the network or on this computer.",
                 "default": ""
               },
               "port": {
                 "type": "number",
-                "default": 6502
+                "default": 6502,
+                "description": "The debugger's TCP port: the board's CONFIG_EMUDBG_PORT, an sdl emulator's --debug."
               },
               "symbols": {
                 "description": "Symbol and line files (see launch).",
@@ -361,7 +379,7 @@
           },
           {
             "label": "esp32emu: Launch in a desktop build",
-            "description": "The machine's host build (e.g. XL_DEBUG=6502 xl_host os.rom)",
+            "description": "An sdl emulator on this computer (sdlxl --start --debug 6502), or a host build (XL_DEBUG=6502 xl_host)",
             "body": {
               "type": "esp32emu",
               "request": "launch",

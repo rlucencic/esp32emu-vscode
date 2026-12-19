@@ -20,7 +20,7 @@ export const REG_FLOAT = 16;
 /* A REG_FLOAT register with nothing in it (a coprocessor's empty stack register) */
 export const FLOAT_EMPTY = 0x7FA00000;
 
-export type Arch = '6502' | '65c816' | 'z80' | '68000' | 'x86';
+export type Arch = '6502' | '65c816' | 'z80' | '68000' | '6809' | 'arm2' | 'x86';
 
 export interface CpuInfo {
     name: string;
@@ -38,7 +38,7 @@ export interface StopInfo {
 
 export interface Hello {
     protocol: number;
-    machine: string | null;
+    machine: string | null;     /* null or "": no machine (its setup screen, or none with a debugger) */
     state: 'none' | 'running' | 'stopped' | 'paused';
     frame: number;
     cpus: CpuInfo[];

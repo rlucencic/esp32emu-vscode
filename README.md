@@ -1,34 +1,47 @@
 # esp32emu Debugger for VS Code
 
 ![6502](https://img.shields.io/badge/CPU-6502-blue) ![65C816](https://img.shields.io/badge/CPU-65C816-blue)
-![Z80](https://img.shields.io/badge/CPU-Z80-blue) ![68000](https://img.shields.io/badge/CPU-68000-blue) ![x86](https://img.shields.io/badge/CPU-x86-blue)
+![Z80](https://img.shields.io/badge/CPU-Z80-blue) ![6809](https://img.shields.io/badge/CPU-6809-blue) ![68000](https://img.shields.io/badge/CPU-68000-blue)
+![ARM2](https://img.shields.io/badge/CPU-ARM2-blue) ![x86](https://img.shields.io/badge/CPU-x86-blue)
 ![VS Code](https://img.shields.io/badge/VS%20Code-1.90%2B-007ACC) ![License](https://img.shields.io/badge/license-MIT-green)
 
 Write a program for a Commodore 64, an Atari 800XL, a ZX Spectrum, an MSX or
 an Apple IIGS in VS Code on a Mac, Windows or Linux. Then debug it while it
-runs on the real machine's emulator on an ESP32 board, over WiFi.
+runs on the real machine's emulator on an ESP32 board, over WiFi, or in the
+same emulator on your computer.
 
 This extension is the debugger for the
 [esp32emu](https://github.com/rlucencic/esp32emu) emulators. They run on the
-Makerfabs MaTouch ESP32-S3 7" and the M5Stack Tab5:
+Makerfabs MaTouch ESP32-S3 7" and the M5Stack Tab5, and as desktop
+emulators in a window on Linux, macOS and Windows
+([sdlemu](https://github.com/rlucencic/sdlemu)): the same machines, built
+from the same code, with the same debugger.
 
-| Machine | Project | CPUs (threads) |
-|---|---|---|
-| Atari 800XL, 130XE | [esp32xl](https://github.com/rlucencic/esp32xl) | 6502 |
-| Commodore 64, 128 | [esp32cbm](https://github.com/rlucencic/esp32cbm) | 6510 or 8502, Z80 (128), drive 8, drive 9 |
-| ZX Spectrum 128K, +2, +3 | [esp32zx](https://github.com/rlucencic/esp32zx) | Z80 |
-| Amstrad CPC, CPC Plus | [esp32cpc](https://github.com/rlucencic/esp32cpc) | Z80 |
-| Amstrad PCW 8256, 8512 | [esp32pcw](https://github.com/rlucencic/esp32pcw) | Z80 |
-| MSX, MSX2 | [esp32msx](https://github.com/rlucencic/esp32msx) | Z80 |
-| Apple IIGS | [esp32gs](https://github.com/rlucencic/esp32gs) | 65C816 |
-| Atari STE | [esp32ste](https://github.com/rlucencic/esp32ste) | 68000 |
-| Macintosh Plus, SE, Classic | [esp32mac](https://github.com/rlucencic/esp32mac) | 68000 |
-| IBM PC/XT, PC/AT | [esp32pc](https://github.com/rlucencic/esp32pc) | 8088, 8086 or 80286 (addresses linear: CS:IP as the CPU forms it) |
-| Amiga 500, 2000, 600 | [esp32ami](https://github.com/rlucencic/esp32ami) | 68000 |
+| Machine | Board | Desktop | CPUs (threads) |
+|---|---|---|---|
+| Atari 800XL, 130XE | [esp32xl](https://github.com/rlucencic/esp32xl) | [sdlxl](https://github.com/rlucencic/sdlxl) | 6502 |
+| Commodore 64, 128 | [esp32cbm](https://github.com/rlucencic/esp32cbm) | [sdlcbm](https://github.com/rlucencic/sdlcbm) | 6510 or 8502, Z80 (128), drive 8, drive 9 |
+| ZX Spectrum 128K, +2, +3 | [esp32zx](https://github.com/rlucencic/esp32zx) | [sdlzx](https://github.com/rlucencic/sdlzx) | Z80 |
+| Amstrad CPC, CPC Plus | [esp32cpc](https://github.com/rlucencic/esp32cpc) | [sdlcpc](https://github.com/rlucencic/sdlcpc) | Z80 |
+| Amstrad PCW 8256, 8512 | [esp32pcw](https://github.com/rlucencic/esp32pcw) | [sdlpcw](https://github.com/rlucencic/sdlpcw) | Z80 |
+| MSX, MSX2 | [esp32msx](https://github.com/rlucencic/esp32msx) | [sdlmsx](https://github.com/rlucencic/sdlmsx) | Z80 |
+| Apple IIGS | [esp32gs](https://github.com/rlucencic/esp32gs) | [sdlgs](https://github.com/rlucencic/sdlgs) | 65C816 |
+| Tandy Color Computer 2, 3 | [esp32coco](https://github.com/rlucencic/esp32coco) | [sdlcoco](https://github.com/rlucencic/sdlcoco) | 6809, or the Hitachi 6309 (with `E`, `F`, `V`, `MD`) |
+| Atari STE | [esp32ste](https://github.com/rlucencic/esp32ste) | [sdlste](https://github.com/rlucencic/sdlste) | 68000 |
+| Macintosh Plus, SE, Classic | [esp32mac](https://github.com/rlucencic/esp32mac) | [sdlmac](https://github.com/rlucencic/sdlmac) | 68000 |
+| Macintosh LC, II | [esp32mac2](https://github.com/rlucencic/esp32mac2) | [sdlmac2](https://github.com/rlucencic/sdlmac2) | 68020 |
+| Macintosh LC II, LC III | [esp32mac3](https://github.com/rlucencic/esp32mac3) | [sdlmac3](https://github.com/rlucencic/sdlmac3) | 68030 |
+| Amiga 500, 2000, 600 (1200: desktop) | [esp32ami](https://github.com/rlucencic/esp32ami) | [sdlami](https://github.com/rlucencic/sdlami) | 68000 |
+| Sinclair QL | [esp32ql](https://github.com/rlucencic/esp32ql) | [sdlql](https://github.com/rlucencic/sdlql) | 68008 |
+| Acorn Electron | [esp32electron](https://github.com/rlucencic/esp32electron) | [sdlelectron](https://github.com/rlucencic/sdlelectron) | 6502 |
+| Oric Atmos, Oric-1 | [esp32oric](https://github.com/rlucencic/esp32oric) | [sdloric](https://github.com/rlucencic/sdloric) | 6502 |
+| SAM Coupé | [esp32coupe](https://github.com/rlucencic/esp32coupe) | [sdlcoupe](https://github.com/rlucencic/sdlcoupe) | Z80 |
+| Acorn Archimedes | [esp32arc](https://github.com/rlucencic/esp32arc) | [sdlarc](https://github.com/rlucencic/sdlarc) | ARM2 (26-bit addresses; the PSR its own register) |
+| IBM PC/XT, PC/AT | [esp32pc](https://github.com/rlucencic/esp32pc) | [sdlpc](https://github.com/rlucencic/sdlpc) | 8088, 8086 or 80286 (addresses linear: CS:IP as the CPU forms it) |
 
-Each machine's desktop build (`xl_host`, `cbm_host`, ...) can run the
-debugger too. You can then debug on the computer, without a board, and use
-the same launch configuration with another host.
+The same launch configuration works with a board and with a desktop
+emulator: only `host` changes. Each machine's host build (`xl_host`,
+`cbm_host`, ...), a test harness without a window, serves the debugger too.
 
 ## Features
 
@@ -53,7 +66,7 @@ the same launch configuration with another host.
   - The label files of almost every assembler: VICE `al` (ca65 `-Ln`), 64tass, ACME, KickAssembler, z88dk `.map`, `name = $1234`, `name equ ...`.
 - **The machine's screen** in a panel beside the code, live while it runs. You can also **type** on the machine's keyboard from VS Code.
 - **Several CPUs:** for example, debug the C64 and the 1541's 6502 at the same time. Every CPU stops together.
-- **Finds the boards** on the network over mDNS.
+- **Finds the machines:** the boards on the network over mDNS, and a desktop emulator on this computer.
 
 ## Getting started
 
@@ -61,7 +74,7 @@ the same launch configuration with another host.
 2. **Install the extension.** From a `.vsix`, use Extensions → … → Install from VSIX.
 3. **Add a launch configuration** (Run → Add Configuration → esp32emu) and press F5.
 
-   An empty `host` asks which board to use: the boards on the network are listed, and so is a desktop build on `127.0.0.1`.
+   An empty `host` asks which machine to use: the boards on the network are listed, and so is a desktop emulator on `127.0.0.1` (by its machine's name when it is running).
 
 ```jsonc
 {
@@ -76,6 +89,21 @@ the same launch configuration with another host.
 
 ### On the computer, without a board
 
+sdlemu's desktop emulators serve the debugger with `--debug <port>`, on
+`127.0.0.1` only. `--start` starts the machine at once; without it the
+setup screen comes first, and a debug session waits (up to two minutes)
+for its Start. Here the Atari XL, built as sdlemu's README says, its ROMs
+in `~/sdlemu/xl/roms`:
+
+```bash
+sdlxl --start --debug 6502
+```
+
+Then launch with `"host": "127.0.0.1"`, or leave `host` empty and pick
+"Atari 800XL (desktop build)". The machine's window is its screen, so
+`showScreen` isn't needed. A `disk` goes to the emulator's web page
+(`--web`, port 8080) and into its data folder.
+
 Each machine's host build serves the debugger when its `<M>_DEBUG`
 environment variable gives a port. Here the Atari XL:
 
@@ -86,8 +114,8 @@ XL_DEBUG=6502 ../esp32xl/components/atari_xl/host/build/xl_host ../esp32xl/roms/
 
 Then launch with `"host": "127.0.0.1"` and `"showScreen": true`; the host
 build has no window of its own. The variables are `XL_DEBUG`, `CBM_DEBUG`,
-`ZX_DEBUG`, `CPC_DEBUG`, `MSX_DEBUG`, `GS_DEBUG`, `ST_DEBUG` and
-`MAC_DEBUG`.
+`ZX_DEBUG`, `CPC_DEBUG`, `MSX_DEBUG`, `GS_DEBUG`, `COCO_DEBUG`, `ST_DEBUG`,
+`MAC_DEBUG`, `PC_DEBUG`, `ELK_DEBUG`, `ORIC_DEBUG` and `COUPE_DEBUG`.
 
 You can try the extension without any ROMs on esp32emu's demo machine: a
 bare 6502 or Z80 with RAM and an interrupt every frame.
@@ -111,7 +139,8 @@ make -C ../esp32emu/components/emudbg/test && ../esp32emu/components/emudbg/test
 | `reset`, `resetFrames` | Reset first (default) and let the ROM start for that many frames (150) before loading |
 | `typeAfterLoad` | Text to type once loaded, as on a PC keyboard (`\n` is Return; the Commodores' capitals are lowercase letters: `"run\n"`). A Commodore BASIC program is run by default |
 | `stopOnEntry` | Stop at the program's first instruction |
-| `disk` | `{ "file", "drive" }`: upload a disk image to the board and insert it (boards only) |
+| `disk` | `{ "file", "drive" }`: upload a disk image through the machine's web page and insert it; `drive` 1 is the first (D1:, drive 8, A:). Boards and desktop emulators |
+| `webPort` | The web page's port for `disk`: 8080 for `127.0.0.1` (a desktop emulator's `--web`), else 80 (a board) |
 | `stackScan` | Callers from the stack in the call stack (default on) |
 | `showScreen` | Open the machine's screen beside the editor |
 
@@ -140,6 +169,15 @@ An `attach` configuration debugs whatever runs on the machine now: `host`,
 // m68k-elf-gcc for the ST (code linked to a fixed address)
 { "type": "esp32emu", "request": "launch", "name": "ST", "host": "atari-ste.local",
   "program": "${workspaceFolder}/build/demo.elf" }
+
+// The Atari program again, in sdlxl on this computer (sdlxl --start --debug 6502)
+{ "type": "esp32emu", "request": "launch", "name": "Atari (desktop)", "host": "127.0.0.1",
+  "program": "${workspaceFolder}/build/game.xex" }
+
+// 6809 code for the CoCo 3 in sdlcoco: raw bytes at $3000, labels as "name = $3000"
+{ "type": "esp32emu", "request": "launch", "name": "CoCo", "host": "127.0.0.1",
+  "program": "${workspaceFolder}/build/game.bin", "loadAddress": "$3000",
+  "symbols": "${workspaceFolder}/build/game.lbl" }
 ```
 
 ## In the Debug Console
@@ -154,7 +192,8 @@ The emulators' CPU cores test one pointer before each instruction: a map
 with a bit per address (16-bit CPUs) or per 256-byte page (24-bit). It is
 NULL without a debugger. When an instruction's bit is set, the debugger
 looks at it. To stop, it blocks the emulation task between two instructions,
-and the board's network task answers meanwhile. Pausing and stepping set
+and the board's network task (a desktop emulator's debugger thread) answers
+meanwhile. Pausing and stepping set
 every bit.
 
 The protocol is lines of text and JSON over TCP. It is described in
@@ -167,7 +206,10 @@ and `nc commodore.local 6502` speaks it too.
 - An Atari XEX's INITAD routines don't run during the load; RUNAD does.
 - ST and Mac programs load as raw or ELF code at fixed addresses. TOS `.prg`
   and Mac applications start from a disk image (`disk`): attach with their
-  symbols and an `offset`.
+  symbols and an `offset`. CoCo and Archimedes programs load as raw code
+  (`loadAddress`).
+- A step on a CPU that runs nothing (a PCW waiting for its boot disk, `HALT`
+  with interrupts off) stops after 3 frames where it is.
 - Steps run the stepping CPU an instruction at a time through the debugger.
   Stepping over a long call (a disk load) is slower than real time.
 - The call stack beyond the current frame is a guess from the stack.
@@ -178,7 +220,10 @@ and `nc commodore.local 6502` speaks it too.
 npm install
 npm test                 # compile and run the unit tests
 make -C ../esp32emu/components/emudbg/test
-npm run test:host        # the adapter against esp32emu's demo machine
+npm run test:host        # the adapter against esp32emu's demo machine, and
+                         # the sdl emulators (sdlxl, sdlcoco, sdlarc, sdlelectron,
+                         # sdloric, sdlcoupe, sdlpcw) built next to this folder
+                         # (their ROMs in ~/sdlemu)
 npm run bundle           # dist/extension.js
 npm run package          # the .vsix
 ```

@@ -39,6 +39,7 @@ export interface Esp32emuArgs {
     typeAfterLoad?: string;
     stopOnEntry?: boolean;
     disk?: { file: string; drive?: number };
+    webPort?: number;
     stackScan?: boolean;
     showScreen?: boolean;
 }
@@ -69,6 +70,22 @@ interface Waiter {
 function hex(v: number, digits: number): string {
     return '$' + (v >>> 0).toString(16).toUpperCase().padStart(digits, '0');
 }
+
+/* An ARM condition (EQ ... AL, NV) on the flags N Z C V (bits 3 to 0) */
+export function armCondition(cond: number, nzcv: number): boolean {
+    const n = (nzcv >> 3) & 1, z = (nzcv >> 2) & 1, c = (nzcv >> 1) & 1, v = nzcv & 1;
+    const tests = [z, 1 - z, c, 1 - c, n, 1 - n, v, 1 - v, c & (1 - z), (1 - c) | z, +(n === v), +(n !== v),
+                   +(!z && n === v), +(z === 1 || n !== v), 1, 0];
+    return tests[cond & 15] === 1;
+}
+
+/* This computer: an sdl build (its debugger is on 127.0.0.1 only) or a host build */
+export function isLocalHost(host: string | undefined): boolean {
+    return !host || /^(127\.\d+\.\d+\.\d+|localhost|::1|\[::1\])$/i.test(host);
+}
+
+/* How long a session waits for a machine to start (its setup screen's Start) */
+const MACHINE_START_MS = 120000;
 
 /* A number or "$1234" / "0x1234" from launch.json */
 function argNumber(v: number | string | undefined): number | undefined {
@@ -101,6 +118,9 @@ export class Esp32emuSession extends LoggingDebugSession {
     private nextFrameId = 1;
     private launchedProgram?: Program;
     private warnedMachine = false;
+    /* open() waits for a machine to start: the machine event, or the connection's end */
+    private machineStarted?: () => void;
+    private stopping = false;           /* the session ends (disconnect) */
 
     constructor() {
         super();
@@ -110,11 +130,22 @@ export class Esp32emuSession extends LoggingDebugSession {
         this.conn.on('continued', () => {
             this.running = true;
             this.regs.clear();
-            this.output('The machine was paused on the board (setup screen): it runs to the end of its frame.\n');
+            this.output('The machine was paused (its setup screen, or a disk change): it runs to the end of its '
+                + 'frame.\n');
             this.sendEvent(new ContinuedEvent(1, true));
         });
-        this.conn.on('machine', () => this.onMachine());
+        this.conn.on('machine', () => {
+            if (this.machineStarted) {
+                this.machineStarted();
+            } else {
+                void this.onMachine();
+            }
+        });
         this.conn.on('close', () => {
+            if (this.machineStarted) {
+                this.machineStarted();
+                return;
+            }
             this.output('The connection to the machine closed.\n', 'stderr');
             this.sendEvent(new TerminatedEvent());
         });
@@ -156,8 +187,9 @@ export class Esp32emuSession extends LoggingDebugSession {
         return i;
     }
 
+    /* 4 (16-bit), 6 (24-bit) or 7 (the ARM2's 26) */
     private addrDigits(cpu: number): number {
-        return (this.hello?.cpus[cpu]?.addr_bits ?? 16) > 16 ? 6 : 4;
+        return Math.max(4, Math.ceil((this.hello?.cpus[cpu]?.addr_bits ?? 16) / 4));
     }
 
     private addrMask(cpu: number): number {
@@ -208,7 +240,8 @@ export class Esp32emuSession extends LoggingDebugSession {
     }
 
     private bigEndian(cpu: number): boolean {
-        return this.cpu(cpu).arch === '68000';
+        const arch = this.cpu(cpu).arch;
+        return arch === '68000' || arch === '6809';
     }
 
     private async readValue(cpu: number, addr: number, size: 1 | 2 | 4): Promise<number> {
@@ -567,12 +600,55 @@ export class Esp32emuSession extends LoggingDebugSession {
         if (this.hello.protocol !== 1) {
             this.output(`The machine speaks protocol ${this.hello.protocol}; this extension knows 1.\n`, 'stderr');
         }
-        if (this.hello.state === 'none') {
-            throw new Error(`The machine at ${host} isn't running yet (its setup screen is open): start it first.`);
+        if (!this.hasMachine()) {
+            await this.waitForMachine(host, port);
         }
         this.output(`${this.hello.machine} at ${host}:${port}: ${this.hello.cpus.map((c) => `${c.name} (${c.arch})`)
             .join(', ')}\n`);
         this.loadSymbols(args);
+    }
+
+    private hasMachine(): boolean {
+        return !!this.hello && this.hello.state !== 'none' && !!this.hello.machine && this.hello.cpus.length > 0;
+    }
+
+    /* No machine yet: its setup screen is open (on the board, or in an sdl
+     * build's window without --start). Wait for its Start.
+     */
+    private async waitForMachine(host: string, port: number): Promise<void> {
+        const where = isLocalHost(host) ? 'in its window' : 'on the board';
+        this.output(`No machine is running at ${host}:${port} yet: waiting for it to start (its setup screen is `
+            + `open ${where}; press Start).\n`, 'important');
+        const deadline = Date.now() + MACHINE_START_MS;
+        try {
+            while (!this.hasMachine()) {
+                const left = deadline - Date.now();
+                if (left <= 0 || !this.conn.connected || this.stopping) {
+                    break;
+                }
+                await new Promise<void>((resolve) => {
+                    const timer = setTimeout(resolve, left);
+                    this.machineStarted = () => {
+                        clearTimeout(timer);
+                        resolve();
+                    };
+                });
+                this.machineStarted = undefined;
+                if (this.conn.connected && !this.stopping) {
+                    this.hello = await this.conn.hello();
+                }
+            }
+        } finally {
+            this.machineStarted = undefined;
+        }
+        if (!this.conn.connected || this.stopping) {
+            throw new Error(`The connection to ${host}:${port} closed before a machine started.`);
+        }
+        if (!this.hasMachine()) {
+            throw new Error(`No machine started at ${host}:${port} in ${MACHINE_START_MS / 1000} s. Its setup `
+                + 'screen may still be open (start an sdl build with --start to skip it), or this machine has no '
+                + 'debugger.');
+        }
     }
 
     private loadSymbols(args: Esp32emuArgs): void {
@@ -606,6 +682,10 @@ export class Esp32emuSession extends LoggingDebugSession {
             this.sendResponse(response);
             this.sendEvent(new InitializedEvent());
         } catch (e) {
+            if (this.stopping) {
+                this.sendResponse(response);
+                return;
+            }
             this.sendErrorResponse(response, 1001, (e as Error).message);
         }
     }
@@ -616,6 +696,10 @@ export class Esp32emuSession extends LoggingDebugSession {
             this.sendResponse(response);
             this.sendEvent(new InitializedEvent());
         } catch (e) {
+            if (this.stopping) {
+                this.sendResponse(response);
+                return;
+            }
             this.sendErrorResponse(response, 1002, (e as Error).message);
         }
     }
@@ -657,7 +741,8 @@ export class Esp32emuSession extends LoggingDebugSession {
         const machine = this.hello?.machine ?? '';
 
         if (args.disk) {
-            await this.uploadDisk(args.disk.file, args.disk.drive ?? 0);
+            /* Drives as the web page counts them, from 1 (0, the old default, is the first too) */
+            await this.uploadDisk(args.disk.file, Math.max(1, args.disk.drive ?? 1));
         }
         this.ready = false;
         if (args.reset !== false) {
@@ -746,17 +831,28 @@ export class Esp32emuSession extends LoggingDebugSession {
         }
     }
 
-    /* The board's web API: upload the image, put it in the drive */
+    /* The machine's web page's API: upload the image, put it in the drive. A
+     * board's page is on port 80, an sdl build's on 8080 (its --web)
+     */
     private async uploadDisk(file: string, drive: number): Promise<void> {
         const host = this.args.host || '127.0.0.1';
+        const webPort = this.args.webPort ?? (isLocalHost(host) ? 8080 : 80);
+        const web = `http://${host.includes(':') && !host.startsWith('[') ? `[${host}]` : host}:${webPort}`;
         const name = path.basename(file);
         const body = fs.readFileSync(file);
-        this.output(`Uploading ${name} to ${host} (drive ${drive})\n`);
-        let r = await fetch(`http://${host}/disks/${encodeURIComponent(name)}`, { method: 'PUT', body });
+        this.output(`Uploading ${name} to ${web} (drive ${drive})\n`);
+        let r: Response;
+        try {
+            r = await fetch(`${web}/disks/${encodeURIComponent(name)}`, { method: 'PUT', body });
+        } catch (e) {
+            const why = ((e as Error).cause as { code?: string } | undefined)?.code ?? (e as Error).message;
+            throw new Error(`Uploading ${name}: no web page at ${web} (${why}). `
+                + 'An sdl build serves it on --web (8080); give another port in "webPort". Host builds have none.');
+        }
         if (!r.ok) {
             throw new Error(`Uploading ${name}: ${r.status} ${await r.text()}`);
         }
-        r = await fetch(`http://${host}/api/drive/${drive}`, { method: 'PUT', body: name });
+        r = await fetch(`${web}/api/drive/${drive}`, { method: 'PUT', body: name });
         if (!r.ok) {
             throw new Error(`Inserting ${name}: ${r.status} ${await r.text()}`);
         }
@@ -883,6 +979,57 @@ export class Esp32emuSession extends LoggingDebugSession {
             }
             break;
         }
+        case '6809': {
+            /* S is the last byte pushed; JSR, BSR, LBSR push the return address high byte first */
+            const st = await read(sp, 48);
+            for (let i = 0; i + 1 < st.length && out.length < 12; i++) {
+                const ret = (st[i] << 8) | st[i + 1];
+                const b = await read(ret - 4, 4);
+                let len = 0;
+                if (b[1] === 0xBD || b[1] === 0x17) {
+                    len = 3;                        /* JSR extended, LBSR */
+                } else if (b[2] === 0x9D || b[2] === 0x8D || b[2] === 0xAD) {
+                    len = 2;                        /* JSR direct, BSR, JSR indexed */
+                } else if (b[1] === 0xAD) {
+                    len = 3;                        /* JSR indexed, an 8-bit offset */
+                } else if (b[0] === 0xAD) {
+                    len = 4;                        /* JSR indexed, a 16-bit offset or [address] */
+                }
+                if (len) {
+                    out.push((ret - len) & 0xFFFF);
+                    i++;
+                }
+            }
+            break;
+        }
+        case 'arm2': {
+            /* BL leaves the return address in R14 (with the PSR's bits, 26-bit mode); a
+             * function that calls on saves it on the stack (STMFD R13!, {..., R14})
+             */
+            const bl = async (link: number) => {
+                const ret = link & 0x03FFFFFC;
+                if (ret < 4) {
+                    return undefined;
+                }
+                const w = await read(ret - 4, 4);
+                /* A BL, and one that was taken: its condition true of the flags it saved (N Z C V) */
+                return (w[3] & 0x0F) === 0x0B && armCondition(w[3] >> 4, link >>> 28) ? ret - 4 : undefined;
+            };
+            const lr = regs[info.regs.findIndex((r) => r.name === 'R14')];
+            const first = lr === undefined ? undefined : await bl(lr);
+            if (first !== undefined) {
+                out.push(first);
+            }
+            const st = await read(sp & ~3, 128);
+            for (let i = 0; i + 3 < st.length && out.length < 12; i += 4) {
+                const v = (st[i] | (st[i + 1] << 8) | (st[i + 2] << 16) | (st[i + 3] << 24)) >>> 0;
+                const call = await bl(v);
+                if (call !== undefined && call !== out[out.length - 1]) {
+                    out.push(call);
+                }
+            }
+            break;
+        }
         case '68000': {
             const st = await read(sp, 96);
             for (let i = 0; i + 3 < st.length && out.length < 12; i += 2) {
@@ -907,7 +1054,8 @@ export class Esp32emuSession extends LoggingDebugSession {
             break;
         }
         }
-        return out;
+        /* (a call "before" address 0, from a return address just after it, isn't one) */
+        return out.filter((a) => a >= 0 && a <= this.addrMask(cpu));
     }
 
     protected scopesRequest(response: DebugProtocol.ScopesResponse, args: DebugProtocol.ScopesArguments): void {
@@ -990,13 +1138,16 @@ export class Esp32emuSession extends LoggingDebugSession {
         }
     }
 
-    /* The top of the stack, a byte (6502, 65C816) or word (Z80, x86) or long (68000) per row */
+    /* The top of the stack, a byte (6502, 65C816) or word (Z80, x86, 6809) or long (68000, ARM2) per row */
     private async stackVariables(cpu: number): Promise<DebugProtocol.Variable[]> {
         const info = this.cpu(cpu);
         const regs = await this.getRegs(cpu);
         const sp = regs[this.regIndex(cpu, REG_SP)];
-        const size = info.arch === '68000' ? 4 : info.arch === 'z80' || info.arch === 'x86' ? 2 : 1;
-        const first = info.arch === '6502' ? 0x100 + ((sp + 1) & 0xFF) : info.arch === '65c816' ? sp + 1 : sp;
+        const size = info.arch === '68000' || info.arch === 'arm2' ? 4
+            : info.arch === 'z80' || info.arch === 'x86' || info.arch === '6809' ? 2 : 1;
+        /* (the ARM's STM and LDM take R13 as a word address) */
+        const first = info.arch === '6502' ? 0x100 + ((sp + 1) & 0xFF) : info.arch === '65c816' ? sp + 1
+            : info.arch === 'arm2' ? sp & ~3 : sp;
         const count = info.arch === '6502' ? Math.min(16, 0xFF - (sp & 0xFF)) : 16;
         if (count <= 0) {
             return [];
@@ -1009,7 +1160,9 @@ export class Esp32emuSession extends LoggingDebugSession {
                 v = this.bigEndian(cpu) ? v * 256 + bytes[i * size + k] : v + bytes[i * size + k] * 2 ** (8 * k);
             }
             const addr = (first + i * size) & this.addrMask(cpu);
-            const label = size > 1 ? this.table(cpu).nearestLabel(v, 0x100) : undefined;
+            /* (a saved R14 has the PSR's bits around the address) */
+            const label = size > 1 ? this.table(cpu).nearestLabel(info.arch === 'arm2' ? v & 0x03FFFFFC : v, 0x100)
+                : undefined;
             out.push({
                 name: hex(addr, this.addrDigits(cpu)),
                 value: hex(v, size * 2) + (label ? `  ${label.name}${label.offset ? '+' + label.offset : ''}` : ''),
@@ -1091,6 +1244,12 @@ export class Esp32emuSession extends LoggingDebugSession {
             await this.conn.request('continue');
             return;
         }
+        if (s.reason === 'pause' && s.pc === startPc) {
+            /* The machine stopped the step between frames: the CPU ran nothing */
+            this.output(`The ${this.cpu(cpu).name} ran no instruction for 3 frames, so the step stopped where it `
+                + 'was. The machine holds it (a PCW waiting for its boot disk), or it waits with interrupts off.\n',
+                'important');
+        }
         this.report(s);
     }
 
@@ -1129,6 +1288,8 @@ export class Esp32emuSession extends LoggingDebugSession {
     }
 
     protected async disconnectRequest(response: DebugProtocol.DisconnectResponse): Promise<void> {
+        this.stopping = true;
+        this.machineStarted?.();        /* (stopped while waiting for a machine to start) */
         try {
             if (this.conn.connected) {
                 await this.conn.request('detach');
@@ -1266,6 +1427,8 @@ export class Esp32emuSession extends LoggingDebugSession {
                         address: '0x' + addr.toString(16).padStart(digits, '0'),
                         instructionBytes: bytes.replace(/(..)(?!$)/g, '$1 ').toUpperCase(),
                         instruction: text,
+                        /* (a blank before what could be disassembled: before address 0, say) */
+                        presentationHint: bytes === '' ? 'invalid' : undefined,
                         symbol: labels[0],
                         location: line ? this.source(line.file) : undefined,
                         line: line?.line,
@@ -1283,15 +1446,15 @@ export class Esp32emuSession extends LoggingDebugSession {
      */
     private async disassembleBefore(cpu: number, addr: number, n: number): Promise<[number, string, string][]> {
         const arch = this.cpu(cpu).arch;
-        const maxLen = arch === '68000' || arch === 'x86' ? 10 : 4;
-        const align = arch === '68000' ? 2 : 1;
+        /* Instructions: the ARM2's are words, the 68000's are whole words, the rest any bytes */
+        const align = arch === 'arm2' ? 4 : arch === '68000' ? 2 : 1;
+        const typical = arch === 'arm2' || arch === '68000' ? 4 : 3;
+        const blank = arch === 'arm2' ? 4 : arch === '68000' || arch === 'x86' ? 2 : 1;
         const known = this.table(cpu);
         let best: [number, string, string][] = [];
         for (let tries = 0; tries < 6; tries++) {
-            let start = addr - n * (arch === '68000' ? 4 : 3) - tries * align;
-            if (arch === '68000') {
-                start &= ~1;
-            }
+            let start = addr - n * typical - tries * align;
+            start -= ((start % align) + align) % align;
             /* a known instruction start (a source line) nearby is a better start */
             for (let a = start; a > start - 16 && tries === 0; a--) {
                 if (known.lineAt(a) && a >= 0) {
@@ -1318,7 +1481,7 @@ export class Esp32emuSession extends LoggingDebugSession {
         const pad: [number, string, string][] = [];
         const first = best.length ? best[0][0] : addr;
         for (let i = n - best.length; i > 0; i--) {
-            pad.push([Math.max(0, first - i * (maxLen > 4 ? 2 : 1)), '', '??']);
+            pad.push([Math.max(0, first - i * blank), '', '??']);
         }
         return [...pad, ...best];
     }
