@@ -245,7 +245,7 @@ export class Esp32emuSession extends LoggingDebugSession {
     }
 
     private async readValue(cpu: number, addr: number, size: 1 | 2 | 4): Promise<number> {
-        const b = await this.conn.read(cpu, addr & this.addrMask(cpu), size);
+        const b = await this.conn.read(cpu, (addr & this.addrMask(cpu)) >>> 0, size);
         let v = 0;
         for (let i = 0; i < size; i++) {
             v = this.bigEndian(cpu) ? (v * 256) + b[i] : v + b[i] * 2 ** (8 * i);
@@ -413,7 +413,7 @@ export class Esp32emuSession extends LoggingDebugSession {
             this.sendResponse(response);
             return;
         }
-        const masked = addr & this.addrMask(cpu);
+        const masked = (addr & this.addrMask(cpu)) >>> 0;
         response.body = {
             dataId: `${cpu}:0x${masked.toString(16)}`,
             description: `${info.name} ${hex(masked, this.addrDigits(cpu))}`,
@@ -451,7 +451,12 @@ export class Esp32emuSession extends LoggingDebugSession {
             out.push(new Breakpoint(true));
         }
         for (const [cpu, list] of byCpu) {
-            await this.conn.setWatchpoints(cpu, list).catch(() => undefined);
+            try {
+                await this.conn.setWatchpoints(cpu, list);
+            } catch (error) {
+                this.sendErrorResponse(response, 1001, String(error));
+                return;
+            }
         }
         response.body = { breakpoints: out };
         this.sendResponse(response);
@@ -465,7 +470,7 @@ export class Esp32emuSession extends LoggingDebugSession {
         const cpu = this.lastStop?.cpu ?? this.cpuIndex(this.args.cpu);
         for (const ib of args.breakpoints) {
             const base = parseNumber(ib.instructionReference) ?? Number(ib.instructionReference);
-            const addr = (base + (ib.offset ?? 0)) & this.addrMask(cpu);
+            const addr = ((base + (ib.offset ?? 0)) & this.addrMask(cpu)) >>> 0;
             const id = this.bpId++;
             this.instructionBps.push({ id, cpu, addr, condition: ib.condition, hitCondition: ib.hitCondition, hits: 0 });
             const b = new Breakpoint(true) as DebugProtocol.Breakpoint;
@@ -1002,7 +1007,7 @@ export class Esp32emuSession extends LoggingDebugSession {
         const regs = await this.getRegs(cpu);
         const sp = regs[this.regIndex(cpu, REG_SP)];
         const out: number[] = [];
-        const read = (a: number, n: number) => this.conn.read(cpu, a & this.addrMask(cpu), n);
+        const read = (a: number, n: number) => this.conn.read(cpu, (a & this.addrMask(cpu)) >>> 0, n);
         const at = async (a: number) => (await read(a, 1))[0];
         switch (info.arch) {
         case '6502': {
@@ -1213,7 +1218,7 @@ export class Esp32emuSession extends LoggingDebugSession {
                         variablesReference: r.flags & REG_FLAGS && r.flag_names
                             ? this.varRefs.create({ kind: 'flags', cpu: ref.cpu, reg: i }) : 0,
                         memoryReference: r.bits >= 16 && !(r.flags & (REG_FLAGS | REG_FLOAT)) && r.name !== 'cycles' && r.name !== 'clocks'
-                            ? '0x' + (regs[i] & this.addrMask(ref.cpu)).toString(16) : undefined,
+                            ? '0x' + ((regs[i] & this.addrMask(ref.cpu)) >>> 0).toString(16) : undefined,
                         presentationHint: r.flags & REG_RO ? { attributes: ['readOnly'] } : undefined,
                     })),
                 };
@@ -1252,14 +1257,14 @@ export class Esp32emuSession extends LoggingDebugSession {
         if (count <= 0) {
             return [];
         }
-        const bytes = await this.conn.read(cpu, first & this.addrMask(cpu), count * size);
+        const bytes = await this.conn.read(cpu, (first & this.addrMask(cpu)) >>> 0, count * size);
         const out: DebugProtocol.Variable[] = [];
         for (let i = 0; i < count; i++) {
             let v = 0;
             for (let k = 0; k < size; k++) {
                 v = this.bigEndian(cpu) ? v * 256 + bytes[i * size + k] : v + bytes[i * size + k] * 2 ** (8 * k);
             }
-            const addr = (first + i * size) & this.addrMask(cpu);
+            const addr = ((first + i * size) & this.addrMask(cpu)) >>> 0;
             /* (a saved R14 has the PSR's bits around the address) */
             const label = size > 1 ? this.table(cpu).nearestLabel(info.arch === 'arm2' ? v & 0x03FFFFFC : v, 0x100)
                 : undefined;
@@ -1501,8 +1506,8 @@ export class Esp32emuSession extends LoggingDebugSession {
                                        args: DebugProtocol.DisassembleArguments): Promise<void> {
         const cpu = this.lastStop?.cpu ?? this.cpuIndex(this.args.cpu);
         try {
-            const base = ((parseNumber(args.memoryReference) ?? Number(args.memoryReference)) + (args.offset ?? 0))
-                & this.addrMask(cpu);
+            const base = (((parseNumber(args.memoryReference) ?? Number(args.memoryReference)) + (args.offset ?? 0))
+                & this.addrMask(cpu)) >>> 0;
             const off = args.instructionOffset ?? 0;
             const count = args.instructionCount;
             let lines: [number, string, string][];

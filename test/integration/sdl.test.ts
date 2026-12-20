@@ -434,3 +434,71 @@ let nextPort = base;
         assert.ok(outputs.some((o) => o.includes('ran no instruction')), outputs.join(''));
     });
 });
+
+(available('sdlste', 'st') ? describe : describe.skip)('Atari ST data breakpoints', function () {
+    this.timeout(30000);
+    it('stops after a long write across pages and a word read, ignoring nearby accesses', async () => {
+        const port = 20500 + Math.floor(Math.random() * 400);
+        const machine = await startSdl('sdlste', 'st', port, ['--start']);
+        const dc = new DebugClient('node', adapter, 'esp32emu');
+        try {
+            await dc.start();
+            await attach(dc, port);
+            const { scope } = await registers(dc);
+            // MOVE.L #$12345678,$30fe.W / MOVE.W $3104.W,D0 / MOVE.W $3100.W,D0 / BRA.S *
+            const code = Buffer.from('21fc1234567830fe303831043038310060fe', 'hex');
+            await dc.send('writeMemory', { memoryReference: '0x2000', data: code.toString('base64') });
+            for (const [name, value] of [['SR', '0x2700'], ['PC', '0x2000']]) {
+                await dc.setVariableRequest({ variablesReference: scope, name, value });
+            }
+            const info = await dc.send('dataBreakpointInfo', { name: '0x3101' });
+            assert.strictEqual(info.body.dataId, '0:0x3101');
+            const set = await dc.send('setDataBreakpoints', {
+                breakpoints: [{ dataId: info.body.dataId, accessType: 'readWrite' }] });
+            assert.ok(set.body.breakpoints[0].verified);
+            for (const pc of ['0x2008', '0x2010']) {
+                const [stop] = await Promise.all([dc.waitForEvent('stopped', 5000),
+                    dc.continueRequest({ threadId: 1 })]);
+                assert.strictEqual(stop.body.reason, 'data breakpoint');
+                assert.strictEqual((await top(dc))[0].instructionPointerReference, pc);
+                const read = await dc.send('readMemory', { memoryReference: '0x3101', count: 1 });
+                assert.strictEqual(Buffer.from(read.body.data, 'base64')[0], 0x78);
+            }
+            await dc.disconnectRequest({});
+        } finally {
+            stopSdl(machine);
+            await dc.stop();
+        }
+    });
+});
+
+for (const [name, folder, status] of [['sdlsun', 'sun', 'PSR'], ['sdlsgi', 'sgi', 'SR']]) {
+    (available(name, folder) ? describe : describe.skip)(name + ' instruction debugging', function () {
+        this.timeout(30000);
+        it('reads the current and next PC, disassembles and steps a delay-slot CPU', async () => {
+            const port = base + (folder === 'sun' ? 30 : 31);
+            const machine = await startSdl(name, folder, port, ['--start', '--choice', 'Network=0']);
+            const dc = new DebugClient('node', adapter, 'esp32emu');
+            try {
+                await dc.start();
+                await attach(dc, port);
+                const { vars } = await registers(dc);
+                for (const reg of ['PC', 'nPC', status]) {
+                    assert.ok(vars.some(v => v.name === reg), reg);
+                }
+                const pc = (await top(dc))[0].instructionPointerReference!;
+                const dis = await dc.send('disassemble', { memoryReference: pc, instructionCount: 2 });
+                const ins = dis.body.instructions as DebugProtocol.DisassembledInstruction[];
+                assert.strictEqual(Number(ins[0].address), Number(pc));
+                assert.strictEqual(Number(ins[1].address), Number(pc) + 4);
+                const [stop] = await Promise.all([dc.waitForEvent('stopped', 5000),
+                    dc.stepInRequest({ threadId: 1, granularity: 'instruction' })]);
+                assert.strictEqual(stop.body.reason, 'step');
+                await dc.disconnectRequest({});
+            } finally {
+                stopSdl(machine);
+                await dc.stop();
+            }
+        });
+    });
+}

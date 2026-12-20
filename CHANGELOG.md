@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Data breakpoint requests now report installation errors. Addresses above
+  0x7FFFFFFF stay unsigned in disassembly, stack reads and breakpoints.
+- Added debugger integration tests for Z80, Motorola 68000, 286, 386 and
+  486 data accesses and for SPARC and MIPS instruction stepping.
+
 - sdlemu's desktop emulators (sdlxl, sdlcbm, sdlzx, ... `--debug <port>`):
   the same machines as the boards', tested against sdlxl, sdlcbm, sdlzx,
   sdlgs, sdlste, sdlpc, sdlql, sdlmac3, sdlcoco and sdlarc

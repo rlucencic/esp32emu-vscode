@@ -47,6 +47,7 @@ emulator: only `host` changes. Each machine's host build (`xl_host`,
 
 - **Breakpoints:**
   - **Kinds:** on source lines (assembler or C), on labels (function breakpoints), and in the disassembly.
+  - **Data breakpoints** on the 6502, Z80, 68000 and x86 adapters stop on guest reads, writes or both. Use an address or a symbol. In the Debug Console, `>wps 0 w:0x4000:2` watches writes to two bytes on CPU 0. Use `>wps 0` to clear the list.
   - **Options:** conditions (`[$80] == 5 && X > 3`), hit counts, and log points (`counter is {[$80]}`).
 - **Steps** by source line or by instruction: over, into and out of calls.
   - An interrupt that comes during a step runs through, so a step never stops in the VBI or a raster interrupt.
@@ -202,8 +203,7 @@ and `nc commodore.local 6502` speaks it too.
 
 ## Limitations
 
-- No watchpoints (breakpoints on data) yet.
-- An Atari XEX's INITAD routines don't run during the load; RUNAD does.
+- Data breakpoints apply to CPU data accesses. DMA and peripheral activity bypass them. The 68000 adapter exposes a 24-bit address space.
 - ST and Mac programs load as raw or ELF code at fixed addresses. TOS `.prg`
   and Mac applications start from a disk image (`disk`): attach with their
   symbols and an `offset`. CoCo and Archimedes programs load as raw code
@@ -222,7 +222,7 @@ npm test                 # compile and run the unit tests
 make -C ../esp32emu/components/emudbg/test
 npm run test:host        # the adapter against esp32emu's demo machine, and
                          # the sdl emulators (sdlxl, sdlcoco, sdlarc, sdlelectron,
-                         # sdloric, sdlcoupe, sdlpcw) built next to this folder
+                         # sdloric, sdlcoupe, sdlpcw, sdlste, sdlsun, sdlsgi) built next to this folder
                          # (their ROMs in ~/sdlemu)
 npm run bundle           # dist/extension.js
 npm run package          # the .vsix

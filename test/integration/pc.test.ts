@@ -29,7 +29,7 @@ async function stopAfter(dc: DebugClient, request: Promise<unknown>): Promise<De
     return ev as DebugProtocol.StoppedEvent;
 }
 
-(fs.existsSync(host) ? describe : describe.skip)('the IBM PC (x86)', function () {
+function pcTests(this: Mocha.Suite, model: string): void {
     this.timeout(30000);
     let machine: ChildProcess;
     let dc: DebugClient;
@@ -43,7 +43,7 @@ async function stopAfter(dc: DebugClient, request: Promise<unknown>): Promise<De
         fs.writeFileSync(disk, image);
         machine = spawn(host, ['1', path.join(os.tmpdir(), `pcbench-${port}.ppm`)], {
             stdio: 'ignore',
-            env: { ...process.env, PC_MACHINE: 'at', PC_FLOPPY_A: disk, PC_DEBUG: String(port), PC_QUIET: '1' },
+            env: { ...process.env, PC_MACHINE: 'at', PC_CPU: model, PC_FLOPPY_A: disk, PC_DEBUG: String(port), PC_QUIET: '1' },
         });
         await new Promise((r) => setTimeout(r, 1500));
     });
@@ -87,13 +87,15 @@ async function stopAfter(dc: DebugClient, request: Promise<unknown>): Promise<De
         const vars = (await dc.variablesRequest({ variablesReference: scopes.body.scopes[0].variablesReference }))
             .body.variables;
         const names = vars.map((v) => v.name);
-        for (const r of ['AX', 'SP', 'CS', 'SS', 'IP', 'FLAGS', 'PC', 'SSP']) {
+        const ext = model === '286' ? '' : 'E';
+        for (const r of ['AX', 'SP', 'IP', 'FLAGS'].map(r => ext + r).concat(['CS', 'SS', 'PC', 'SSP'])) {
             assert.ok(names.includes(r), `${r} in ${names}`);
         }
-        const flags = vars.find((v) => v.name === 'FLAGS');
+        const flags = vars.find((v) => v.name === ext + 'FLAGS');
         assert.ok(flags && flags.variablesReference > 0, 'the flags open');
         const bits = (await dc.variablesRequest({ variablesReference: flags.variablesReference })).body.variables;
-        assert.deepStrictEqual(bits.map((b) => b.name), ['N', 'O', 'D', 'I', 'T', 'S', 'Z', 'A', 'P', 'C']);
+        const lowFlags = ['N', 'O', 'D', 'I', 'T', 'S', 'Z', 'A', 'P', 'C'];
+        assert.deepStrictEqual(bits.map(b => b.name), ext ? ['I', 'A', 'V', 'R', ...lowFlags] : lowFlags);
     });
 
     it('disassembles around an address and steps over a call', async () => {
@@ -112,4 +114,34 @@ async function stopAfter(dc: DebugClient, request: Promise<unknown>): Promise<De
         assert.strictEqual(ev.body.reason, 'step');
         assert.strictEqual((await top(dc))[0].instructionPointerReference, '0x' + (CALL_FIB + 3).toString(16));
     });
-});
+
+    it('watches the high byte of the return address pushed by CALL', async () => {
+        await stopAfter(dc, dc.pauseRequest({ threadId: 1 }));
+        await dc.send('setInstructionBreakpoints', {
+            breakpoints: [{ instructionReference: '0x' + CALL_FIB.toString(16) }] });
+        await stopAfter(dc, dc.continueRequest({ threadId: 1 }));
+        await dc.send('setInstructionBreakpoints', { breakpoints: [] });
+        const frameId = (await top(dc))[0].id;
+        const variablesReference = (await dc.scopesRequest({ frameId })).body.scopes[0].variablesReference;
+        const vars = (await dc.variablesRequest({ variablesReference })).body.variables;
+        const sp = parseInt(vars.find(v => v.name === 'SSP')!.value.replace(/^[$]/, ''), 16);
+        const info = await dc.send('dataBreakpointInfo', { name: '0x' + (sp - 1).toString(16) });
+        if (model !== '286') {
+            const high = await dc.send('dataBreakpointInfo', { name: '0xfeed1234' });
+            assert.strictEqual(high.body.dataId, '0:0xfeed1234');
+        }
+        const set = await dc.send('setDataBreakpoints', {
+            breakpoints: [{ dataId: info.body.dataId, accessType: 'write' }] });
+        assert.ok(set.body.breakpoints[0].verified);
+        const stop = await stopAfter(dc, dc.continueRequest({ threadId: 1 }));
+        assert.strictEqual(stop.body.reason, 'data breakpoint');
+        assert.strictEqual((await top(dc))[0].instructionPointerReference, '0x' + FIB.toString(16));
+        await dc.send('setDataBreakpoints', { breakpoints: [] });
+    });
+}
+
+for (const model of ['286', '386', '486']) {
+    (fs.existsSync(host) ? describe : describe.skip)(`the IBM PC (${model})`, function () {
+        pcTests.call(this, model);
+    });
+}

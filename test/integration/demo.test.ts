@@ -236,6 +236,18 @@ async function stopAfter(dc: DebugClient, request: Promise<unknown>): Promise<De
             .body.variables;
         assert.strictEqual(vars[0].name, 'PC');
         assert.ok(vars.some((v) => v.name === "AF'"));
+        // Interrupt entry writes the return PC just below SP, RETI reads it back.
+        const info = await dc.send('dataBreakpointInfo', { name: '0xefff' });
+        assert.strictEqual(info.body.dataId, '0:0xefff');
+        for (const accessType of ['write', 'read']) {
+            const set = await dc.send('setDataBreakpoints', {
+                breakpoints: [{ dataId: info.body.dataId, accessType }],
+            });
+            assert.ok(set.body.breakpoints[0].verified);
+            const stop = await stopAfter(dc, dc.continueRequest({ threadId: 1 }));
+            assert.strictEqual(stop.body.reason, 'data breakpoint');
+        }
+        await dc.send('setDataBreakpoints', { breakpoints: [] });
         await dc.disconnectRequest({});
         await dc.stop();
     });

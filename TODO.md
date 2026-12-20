@@ -16,3 +16,12 @@ Proposed work in priority order. See [Development](README.md#development) for th
    when no watchpoints are installed; verified in `dbg_test.c`, 953/953
    checks) and wired DAP `dataBreakpointInfoRequest` /
    `setDataBreakpointsRequest` in `esp32emu-vscode`.
+
+3. **Test watchpoints across CPU families.** Done on the host. The demo Z80
+   checks reads and writes to the interrupt stack, the Atari ST checks a
+   long write spanning two pages, and the 286, 386 and 486 check the high
+   byte of a return address. The Sun and SGI tests cover registers,
+   disassembly and single stepping.
+
+4. **Physical verification remains open.** Compare those stops with board
+   firmware and measure the cost of running with no watchpoints installed.
