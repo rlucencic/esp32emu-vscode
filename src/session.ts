@@ -241,7 +241,7 @@ export class Esp32emuSession extends LoggingDebugSession {
 
     private bigEndian(cpu: number): boolean {
         const arch = this.cpu(cpu).arch;
-        return arch === '68000' || arch === '6809';
+        return arch === '68000' || arch === '6809' || arch === 'sparc' || arch === 'mips';
     }
 
     private async readValue(cpu: number, addr: number, size: 1 | 2 | 4): Promise<number> {
@@ -398,6 +398,65 @@ export class Esp32emuSession extends LoggingDebugSession {
         this.sendResponse(response);
     }
 
+    protected async dataBreakpointInfoRequest(response: DebugProtocol.DataBreakpointInfoResponse,
+                                              args: DebugProtocol.DataBreakpointInfoArguments): Promise<void> {
+        const cpu = this.lastStop?.cpu ?? 0;
+        const info = this.hello?.cpus[cpu];
+        if (!info?.watchpoints) {
+            response.body = { dataId: null, description: 'Watchpoints are not supported on this CPU' };
+            this.sendResponse(response);
+            return;
+        }
+        const addr = parseNumber(args.name) ?? this.table(cpu).label(args.name);
+        if (addr === undefined) {
+            response.body = { dataId: null, description: `No address for "${args.name}"` };
+            this.sendResponse(response);
+            return;
+        }
+        const masked = addr & this.addrMask(cpu);
+        response.body = {
+            dataId: `${cpu}:0x${masked.toString(16)}`,
+            description: `${info.name} ${hex(masked, this.addrDigits(cpu))}`,
+            accessTypes: ['read', 'write', 'readWrite'],
+            canPersist: false,
+        };
+        this.sendResponse(response);
+    }
+
+    protected async setDataBreakpointsRequest(response: DebugProtocol.SetDataBreakpointsResponse,
+                                              args: DebugProtocol.SetDataBreakpointsArguments): Promise<void> {
+        const byCpu = new Map<number, { addr: number; access: 'r' | 'w' | 'rw' }[]>();
+        for (let i = 0; i < (this.hello?.cpus.length ?? 0); i++) {
+            if (this.hello?.cpus[i].watchpoints) {
+                byCpu.set(i, []);
+            }
+        }
+        const out: DebugProtocol.Breakpoint[] = [];
+        for (const bp of args.breakpoints) {
+            const m = /^(\d+):0x([0-9a-f]+)$/i.exec(bp.dataId);
+            if (!m) {
+                out.push(new Breakpoint(false));
+                continue;
+            }
+            const cpu = parseInt(m[1], 10);
+            const addr = parseInt(m[2], 16);
+            const list = byCpu.get(cpu);
+            if (!list || list.length >= 32) {
+                out.push(new Breakpoint(false));
+                continue;
+            }
+            const access: 'r' | 'w' | 'rw' = bp.accessType === 'read' ? 'r'
+                : bp.accessType === 'readWrite' ? 'rw' : 'w';
+            list.push({ addr, access });
+            out.push(new Breakpoint(true));
+        }
+        for (const [cpu, list] of byCpu) {
+            await this.conn.setWatchpoints(cpu, list).catch(() => undefined);
+        }
+        response.body = { breakpoints: out };
+        this.sendResponse(response);
+    }
+
     protected async setInstructionBreakpointsRequest(response: DebugProtocol.SetInstructionBreakpointsResponse,
                                                      args: DebugProtocol.SetInstructionBreakpointsArguments):
                                                      Promise<void> {
@@ -499,8 +558,8 @@ export class Esp32emuSession extends LoggingDebugSession {
     }
 
     private report(e: StopInfo, reason?: string): void {
-        const map: Record<string, string> = { breakpoint: 'breakpoint', step: 'step', pause: 'pause',
-                                              frames: 'pause', entry: 'entry' };
+        const map: Record<string, string> = { breakpoint: 'breakpoint', watchpoint: 'data breakpoint',
+                                              step: 'step', pause: 'pause', frames: 'pause', entry: 'entry' };
         const ev = new StoppedEvent(reason ?? map[e.reason] ?? 'pause', e.cpu + 1) as DebugProtocol.StoppedEvent;
         ev.body.allThreadsStopped = true;
         if (e.where) {
@@ -578,6 +637,7 @@ export class Esp32emuSession extends LoggingDebugSession {
             supportsWriteMemoryRequest: true,
             supportsDisassembleRequest: true,
             supportsInstructionBreakpoints: true,
+            supportsDataBreakpoints: true,
             supportsSteppingGranularity: true,
             supportsFunctionBreakpoints: true,
             supportsConditionalBreakpoints: true,
@@ -756,8 +816,19 @@ export class Esp32emuSession extends LoggingDebugSession {
                 await this.runAndWait('pause');
             }
         }
-        for (const seg of program.segments) {
-            await this.conn.write(cpu, seg.addr, seg.data);
+        const steps = program.steps;
+        if (steps && steps.some((st) => st.kind === 'init')) {
+            for (const step of steps) {
+                if (step.kind === 'segment') {
+                    await this.conn.write(cpu, step.addr, step.data);
+                } else {
+                    await this.runInitStage(cpu, step.addr);
+                }
+            }
+        } else {
+            for (const seg of program.segments) {
+                await this.conn.write(cpu, seg.addr, seg.data);
+            }
         }
         const size = program.segments.reduce((n, s) => n + s.data.length, 0);
         this.output(`Loaded ${path.basename(file)} (${program.format}, ${size} bytes${program.notes.length ? ', '
@@ -816,6 +887,35 @@ export class Esp32emuSession extends LoggingDebugSession {
             this.report(s, s.pc === stopAt ? 'entry' : undefined);
         } else {
             await this.conn.request('continue');
+        }
+    }
+
+    /* Run a 6502 INITAD stage: push a synthetic return address (returnPc - 1)
+     * onto the 6502 hardware stack, set a temporary breakpoint at returnPc,
+     * jump to addr, and run until RTS lands back at returnPc.
+     */
+    private async runInitStage(cpu: number, addr: number): Promise<void> {
+        const info = this.cpu(cpu);
+        const pcName = info.regs[this.regIndex(cpu, REG_PC)].name;
+        const spIdx = this.regIndex(cpu, REG_SP);
+        const spName = info.regs[spIdx].name;
+        this.regs.clear();
+        const regs = await this.getRegs(cpu);
+        const returnPc = regs[this.regIndex(cpu, REG_PC)];
+        const sp = regs[spIdx] & 0xFF;
+        const retMinus1 = (returnPc - 1) & 0xFFFF;
+        /* 6502 RTS pulls low byte first from SP+1, then high byte from SP+2, then adds 1 */
+        await this.conn.write(cpu, 0x100 + sp, new Uint8Array([(retMinus1 >> 8) & 0xFF]));
+        await this.conn.write(cpu, 0x100 + ((sp - 1) & 0xFF), new Uint8Array([retMinus1 & 0xFF]));
+        await this.conn.setReg(cpu, spName, (sp - 2) & 0xFF);
+        await this.conn.setReg(cpu, pcName, addr);
+        await this.conn.setBreakpoints(cpu, [returnPc]);
+        this.output(`Running INITAD $${addr.toString(16).toUpperCase().padStart(4, '0')}\n`);
+        const stopped = await this.runAndWait('continue', 30000);
+        await this.conn.setBreakpoints(cpu, []);
+        this.regs.clear();
+        if (stopped.pc !== returnPc) {
+            throw new Error(`INITAD $${addr.toString(16).toUpperCase()} stopped unexpectedly at $${stopped.pc.toString(16).toUpperCase()}`);
         }
     }
 
@@ -1143,11 +1243,11 @@ export class Esp32emuSession extends LoggingDebugSession {
         const info = this.cpu(cpu);
         const regs = await this.getRegs(cpu);
         const sp = regs[this.regIndex(cpu, REG_SP)];
-        const size = info.arch === '68000' || info.arch === 'arm2' ? 4
+        const size = info.arch === '68000' || info.arch === 'arm2' || info.arch === 'sparc' || info.arch === 'mips' ? 4
             : info.arch === 'z80' || info.arch === 'x86' || info.arch === '6809' ? 2 : 1;
         /* (the ARM's STM and LDM take R13 as a word address) */
         const first = info.arch === '6502' ? 0x100 + ((sp + 1) & 0xFF) : info.arch === '65c816' ? sp + 1
-            : info.arch === 'arm2' ? sp & ~3 : sp;
+            : info.arch === 'arm2' || info.arch === 'sparc' || info.arch === 'mips' ? sp & ~3 : sp;
         const count = info.arch === '6502' ? Math.min(16, 0xFF - (sp & 0xFF)) : 16;
         if (count <= 0) {
             return [];
@@ -1447,9 +1547,10 @@ export class Esp32emuSession extends LoggingDebugSession {
     private async disassembleBefore(cpu: number, addr: number, n: number): Promise<[number, string, string][]> {
         const arch = this.cpu(cpu).arch;
         /* Instructions: the ARM2's are words, the 68000's are whole words, the rest any bytes */
-        const align = arch === 'arm2' ? 4 : arch === '68000' ? 2 : 1;
-        const typical = arch === 'arm2' || arch === '68000' ? 4 : 3;
-        const blank = arch === 'arm2' ? 4 : arch === '68000' || arch === 'x86' ? 2 : 1;
+        const word4 = arch === 'arm2' || arch === 'sparc' || arch === 'mips';
+        const align = word4 ? 4 : arch === '68000' ? 2 : 1;
+        const typical = word4 || arch === '68000' ? 4 : 3;
+        const blank = word4 ? 4 : arch === '68000' || arch === 'x86' ? 2 : 1;
         const known = this.table(cpu);
         let best: [number, string, string][] = [];
         for (let tries = 0; tries < 6; tries++) {

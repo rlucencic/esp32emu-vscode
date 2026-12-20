@@ -10,9 +10,15 @@ export interface Segment {
     data: Uint8Array;
 }
 
+export type LoadStep =
+    | { kind: 'segment'; addr: number; data: Uint8Array }
+    | { kind: 'init'; addr: number };
+
 export interface Program {
     format: string;
     segments: Segment[];
+    /* Ordered load steps when the format runs init routines between segments (Atari XEX INITAD) */
+    steps?: LoadStep[];
     entry?: number;
     /* A Commodore BASIC program (loaded at the start of BASIC): RUN it */
     basic?: { start: number; end: number };
@@ -92,13 +98,15 @@ function prg(b: Uint8Array): Program {
     return p;
 }
 
-/* Atari DOS binary: $FFFF, then start-end blocks; RUNAD ($02E0) is where it
- * starts. INITAD ($02E2) routines would run during the load: not done here
+/* Atari DOS binary: $FFFF, then start-end blocks in file order; RUNAD ($02E0)
+ * is where it starts after loading, and each INITAD ($02E2) runs at that point
+ * in the load before later segments are written.
  */
 function xex(b: Uint8Array): Program {
-    const p: Program = { format: 'xex', segments: [], notes: [] };
+    const p: Program = { format: 'xex', segments: [], steps: [], notes: [] };
     let i = 0;
-    let init: number | undefined;
+    let initCount = 0;
+    let lastInit: number | undefined;
     while (i + 4 <= b.length) {
         if (b[i] === 0xFF && b[i + 1] === 0xFF) {
             i += 2;
@@ -112,24 +120,26 @@ function xex(b: Uint8Array): Program {
         }
         const data = b.subarray(i, i + end - start + 1);
         i += end - start + 1;
-        /* RUNAD and INITAD are taken out, not written */
+        /* RUNAD and INITAD are captured in load order; pure vector blocks aren't written */
         const runad = start <= 0x02E0 && end >= 0x02E1 ? word(data, 0x02E0 - start) : undefined;
         const initad = start <= 0x02E2 && end >= 0x02E3 ? word(data, 0x02E2 - start) : undefined;
         if (runad !== undefined) {
             p.entry = runad;
         }
+        if (!(start >= 0x02E0 && end <= 0x02E3)) {
+            p.segments.push({ addr: start, data });
+            p.steps!.push({ kind: 'segment', addr: start, data });
+        }
         if (initad !== undefined) {
-            init = initad;
+            p.steps!.push({ kind: 'init', addr: initad });
+            lastInit = initad;
+            initCount++;
         }
-        if (start >= 0x02E0 && end <= 0x02E3) {
-            continue;
-        }
-        p.segments.push({ addr: start, data });
     }
-    if (init !== undefined) {
-        p.notes.push(`INITAD $${init.toString(16).toUpperCase()} isn't run (only RUNAD)`);
+    if (initCount > 0) {
+        p.notes.push(initCount === 1 ? '1 INITAD stage' : `${initCount} INITAD stages`);
         if (p.entry === undefined) {
-            p.entry = init;
+            p.entry = lastInit;
         }
     }
     if (p.entry === undefined && p.segments.length) {

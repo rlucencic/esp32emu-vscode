@@ -27,6 +27,26 @@ describe('programs', () => {
         assert.strictEqual(p.segments[0].data.length, 0x18);
     });
 
+    it('preserves Atari XEX segment and INITAD load order', () => {
+        const xex = bytes(
+            [0xFF, 0xFF],
+            [0x00, 0x20, 0x00, 0x20, 0x60],             /* seg1 @ $2000: RTS */
+            [0xE2, 0x02, 0xE3, 0x02, 0x00, 0x20],       /* INITAD $2000 */
+            [0x00, 0x30, 0x01, 0x30, 0xEA, 0x60],       /* seg2 @ $3000: NOP; RTS */
+            [0xE2, 0x02, 0xE3, 0x02, 0x00, 0x30],       /* INITAD $3000 */
+            [0x00, 0x40, 0x00, 0x40, 0xEA],             /* seg3 @ $4000: NOP */
+            [0xE0, 0x02, 0xE1, 0x02, 0x00, 0x40],       /* RUNAD $4000 */
+        );
+        const p = parseProgram('stages.xex', xex);
+        assert.strictEqual(p.format, 'xex');
+        assert.strictEqual(p.entry, 0x4000);
+        assert.strictEqual(p.segments.length, 3);
+        assert.deepStrictEqual(
+            p.steps?.map((s) => (s.kind === 'init' ? `init:${s.addr.toString(16)}` : `seg:${s.addr.toString(16)}`)),
+            ['seg:2000', 'init:2000', 'seg:3000', 'init:3000', 'seg:4000'],
+        );
+    });
+
     it('finds the SYS of a C64 BASIC stub', () => {
         /* 10 SYS2061 */
         const prg = bytes([0x01, 0x08, 0x0B, 0x08, 0x0A, 0x00, 0x9E], '2061', [0, 0, 0, 0xA9, 0x00, 0x60]);

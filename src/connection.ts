@@ -20,12 +20,13 @@ export const REG_FLOAT = 16;
 /* A REG_FLOAT register with nothing in it (a coprocessor's empty stack register) */
 export const FLOAT_EMPTY = 0x7FA00000;
 
-export type Arch = '6502' | '65c816' | 'z80' | '68000' | '6809' | 'arm2' | 'x86';
+export type Arch = '6502' | '65c816' | 'z80' | '68000' | '6809' | 'arm2' | 'x86' | 'sparc' | 'mips';
 
 export interface CpuInfo {
     name: string;
     arch: Arch;
     addr_bits: number;
+    watchpoints?: boolean;
     regs: RegInfo[];
 }
 
@@ -231,6 +232,11 @@ export class Connection extends EventEmitter {
 
     async setBreakpoints(cpu: number, addrs: number[]): Promise<void> {
         await this.request(`bps ${cpu}${addrs.map((a) => ' ' + a).join('')}`);
+    }
+
+    async setWatchpoints(cpu: number, wps: { addr: number; len?: number; access: 'r' | 'w' | 'rw' }[]): Promise<void> {
+        const args = wps.map((w) => ` ${w.access}:0x${w.addr.toString(16)}${w.len && w.len > 1 ? ':' + w.len : ''}`);
+        await this.request(`wps ${cpu}${args.join('')}`);
     }
 
     async screenSize(): Promise<{ width: number; height: number }> {
